@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, mkdirSync, renameSync, rmdirSync, symlinkSync, unlinkSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -24,7 +24,17 @@ type Output = Record<string, any>;
 
 async function fixture(t: TestContext, epic: string, projected: boolean) {
   const cPath = projected ? "ops/Combined-Execution-Plan.md" : "docs/plans/Combined-Execution-Sequencing-Plan.md";
-  const root = mkdtempSync(path.join(tmpdir(), "fal-place-")), project = path.join(root,"project"), state = path.join(root,"private");
+  const temporary = mkdtempSync(path.join(tmpdir(), "fal-placement-fixture-"));
+  let root = temporary;
+  if (projected && process.platform === "win32") {
+    // GitHub Windows runners use a DOS short username in TEMP. Exercise that spelling
+    // on filesystems that generate 8.3 names, while preserving its ordinary identity checks.
+    const short = spawnSync("powershell.exe",["-NoProfile","-NonInteractive","-Command",
+      "[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false); (New-Object -ComObject Scripting.FileSystemObject).GetFolder($env:FAL_FIXTURE_PATH).ShortPath"],
+      {encoding:"utf8",windowsHide:true,env:{...process.env,FAL_FIXTURE_PATH:temporary}});
+    assert.equal(short.status,0); root = short.stdout.trim() || temporary;
+  }
+  const project = path.join(root,"project"), state = path.join(root,"private");
   mkdirSync(path.join(project,"ops"),{recursive:true}); mkdirSync(state);
   const combined = path.join(project,cPath), status = path.join(project,sPath), other = path.join(project,"other.md");
   mkdirSync(path.dirname(combined),{recursive:true});
@@ -75,7 +85,7 @@ async function fixture(t: TestContext, epic: string, projected: boolean) {
   t.after(async () => {
     if (originalPassword === undefined) delete process.env.OPENCODE_SERVER_PASSWORD; else process.env.OPENCODE_SERVER_PASSWORD = originalPassword;
     await new Promise<void>(done=>server.close(()=>done()));
-    rmSync(root,{recursive:true,force:true,maxRetries:15,retryDelay:40});
+    rmSync(temporary,{recursive:true,force:true,maxRetries:15,retryDelay:40});
   });
   let seq = 0;
   async function cli(action: string, request?: unknown, options: string[] = []): Promise<Output> {
@@ -167,6 +177,27 @@ for (const failure of ["HOLD","DUPLICATE","wrong-agent"]) test("only earned Meta
   if (failure === "wrong-agent") f.controls.responseAgent="build"; else f.controls.verdict=failure;
   const req=await f.decision(); await assert.rejects(f.cli("apply-epic-placement",req));
   assert.equal(readFileSync(f.combined,"utf8"),preC); assert.equal(readFileSync(f.status,"utf8"),preS);
+});
+
+test("Owner pause during worker startup precedes admission and both file writes",{skip:process.platform!=="win32"},async t=>{
+  const f=await fixture(t,"EPIC-W",false), req=await f.decision();
+  const applying=f.cli("apply-epic-placement",req);
+  await f.cli("record-pause",{workId:f.work.workId,paused:true,instructionReference:"during-startup"});
+  await assert.rejects(applying,/WORK_PAUSED/);
+  assert.equal(readFileSync(f.combined,"utf8"),preC); assert.equal(readFileSync(f.status,"utf8"),preS);
+});
+
+test("short path compatibility preserves hardlink and directory junction rejection",{skip:process.platform!=="win32"},async t=>{
+  const f=await fixture(t,"EPIC-J",false), req=await f.decision();
+  const shared=path.join(f.project,"alias.md"); linkSync(f.combined,shared);
+  assert.equal((await f.cli("apply-epic-placement",req)).reason,"PLACEMENT_FILES_BUSY_OR_UNSAFE");
+  unlinkSync(shared);
+  const foreign=path.join(f.root,"unenrolled"); mkdirSync(foreign);
+  const other=path.join(foreign,path.basename(f.combined));
+  renameSync(f.combined,other); rmdirSync(path.dirname(f.combined));
+  symlinkSync(foreign,path.dirname(f.combined),"junction");
+  assert.equal((await f.cli("apply-epic-placement",req)).reason,"PLACEMENT_FILES_BUSY_OR_UNSAFE");
+  assert.equal(readFileSync(other,"utf8"),preC); assert.equal(readFileSync(f.status,"utf8"),preS);
 });
 
 test("possibly sent decision cannot be replayed with a new action key", async t=>{

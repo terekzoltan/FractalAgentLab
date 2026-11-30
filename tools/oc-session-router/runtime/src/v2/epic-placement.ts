@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { lstatSync } from "node:fs";
-import { spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
+import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { canonical, digest, participantKey, StoreError, type Json, type WorkContext, type WorkView } from "./contracts.js";
@@ -117,7 +118,35 @@ export async function verifyDecider(adapter: Partial<Pick<OpenCodeAdapter,"place
   if (verified?.value !== true || verified.problem) fail("PLACEMENT_AGENT_UNVERIFIED");
 }
 
-export function applyPlacement(store: OperationStore, configurationPath: string, request: PlacementApply) {
+/** Only the grant written on stdin can start project I/O. Startup runs outside the authority lock. */
+async function runWriter(helper: string, payload: string, store: OperationStore, request: PlacementApply) {
+  const child = spawn("powershell.exe", ["-NoProfile","-NonInteractive","-ExecutionPolicy","Bypass","-File",helper,"-WaitForGrant"],
+    {windowsHide:true,stdio:["pipe","pipe","ignore"]});
+  const lines = createInterface({input:child.stdout,crlfDelay:Infinity})[Symbol.asyncIterator]();
+  const closed = new Promise<void>(resolve => {
+    child.once("error", () => resolve()); child.once("close", () => resolve());
+  });
+  child.stdin.on("error", () => { /* termination is observed through stdout/close */ });
+  let deadline = setTimeout(() => child.kill(), 30_000);
+  try {
+    const ready = await lines.next();
+    if (ready.done || ready.value !== "READY") return {status:"BLOCKED", reason:"PLACEMENT_WRITER_START_FAILED", confirmedFiles:0};
+    clearTimeout(deadline);
+    return await store.withPlacementAuthority(request.workId,request.expectedAuthorizationRevision,async () => {
+      deadline = setTimeout(() => child.kill(), 4_000);
+      child.stdin.end(payload,"utf8");
+      const receipt = await lines.next();
+      if (receipt.done) return {status:"UNCERTAIN",reason:"PLACEMENT_WRITER_UNAVAILABLE",confirmedFiles:null};
+      return JSON.parse(receipt.value);
+    });
+  } finally {
+    clearTimeout(deadline);
+    if (child.exitCode === null && child.signalCode === null) child.kill();
+    await closed;
+  }
+}
+
+export async function applyPlacement(store: OperationStore, configurationPath: string, request: PlacementApply) {
   exact(request, ["workId", "operationId", "expectedAuthorizationRevision", "expectedResultDigest"]);
   const work = store.getWork(request.workId), op = store.getOperation(request.operationId);
   if (work.paused) throw new StoreError("WORK_PAUSED");
@@ -156,15 +185,10 @@ export function applyPlacement(store: OperationStore, configurationPath: string,
     return { path: insertion.path, before: insertion.beforeSha256, after: afterSha256, anchor: insertion.after, line: insertion.line };
   });
   const helper = fileURLToPath(new URL("../../../scripts/apply-epic-placement.ps1", import.meta.url));
-  return store.withPlacementAuthority(request.workId, request.expectedAuthorizationRevision, () => {
-    const result = spawnSync("powershell.exe", ["-NoProfile","-NonInteractive","-ExecutionPolicy","Bypass","-File",helper], {
-      input: JSON.stringify({root:work.context.directory, privateDirectory, configSha256:protectedConfig.sha256, evidence:grant.evidence, placementDigest:input.placementDigest, operationId:op.operationId, files}),
-      encoding:"utf8", windowsHide:true, maxBuffer:128*1024, timeout:4_000 });
-    const receipt = result.error || result.status !== 0
-      ? {status:"UNCERTAIN",reason:"PLACEMENT_WRITER_UNAVAILABLE",confirmedFiles:null,
-         files:files.map(file=>({path:file.path,beforeSha256:file.before,afterSha256:file.after}))}
-      : JSON.parse(result.stdout.trim());
-    return { ...receipt, workId: request.workId, operationId: op.operationId, placementDigest: input.placementDigest,
-      lifecycleSend:false, autoAdvance:false, stateProjection:{status:"NOT_APPLICABLE"} };
-  });
+  const payload = JSON.stringify({root:work.context.directory, privateDirectory, configSha256:protectedConfig.sha256, evidence:grant.evidence,
+    placementDigest:input.placementDigest, operationId:op.operationId, files});
+  const receipt = await runWriter(helper,payload,store,request);
+  return { files:files.map(file=>({path:file.path,beforeSha256:file.before,afterSha256:file.after})),
+    ...receipt, workId:request.workId, operationId:op.operationId, placementDigest:input.placementDigest,
+    lifecycleSend:false, autoAdvance:false, stateProjection:{status:"NOT_APPLICABLE"} };
 }

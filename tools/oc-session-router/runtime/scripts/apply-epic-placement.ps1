@@ -1,4 +1,5 @@
 # Private Windows writer. Acquire both existing files before touching either.
+param([switch]$WaitForGrant)
 $ErrorActionPreference = 'Stop'
 $utf8 = New-Object Text.UTF8Encoding($false, $true)
 [Console]::InputEncoding = $utf8
@@ -27,11 +28,6 @@ function Mark([string]$file, [string]$value) {
   } finally { $marker.Dispose() }
 }
 try {
-  $req = [Console]::In.ReadToEnd() | ConvertFrom-Json
-  $root = [IO.Path]::GetFullPath([string]$req.root)
-  if ($req.placementDigest -cnotmatch '^[a-f0-9]{64}$' -or $req.files.Count -ne 2 -or
-      ([IO.Path]::GetFileName([string]$req.files[0].path) -cnotmatch '^Combined-Execution-(Sequencing-)?Plan\.md$') -or
-      [IO.Path]::GetFileName([string]$req.files[1].path) -cne 'PROJECT_STATE.md') { throw 'INVALID_INPUT' }
   # Evaluate the path and link count of each open handle. Later writes use that same handle.
   Add-Type -TypeDefinition @'
 using System;
@@ -45,14 +41,27 @@ public static class PlacementHandle {
   }
   [DllImport("kernel32.dll", SetLastError=true)] static extern bool GetFileInformationByHandle(SafeFileHandle f, out Info i);
   [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)] static extern uint GetFinalPathNameByHandle(SafeFileHandle f, StringBuilder p, uint n, uint flags);
+  [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)] static extern uint GetLongPathName(string shortPath, StringBuilder longPath, uint n);
   public static bool Matches(SafeFileHandle f, string expected) {
+    // Expand DOS 8.3 spellings lexically. Following a junction here would defeat the final-handle fence.
+    var longPath = new StringBuilder(32768);
+    uint length = GetLongPathName(expected, longPath, (uint)longPath.Capacity);
+    if (length == 0 || length >= longPath.Capacity) return false;
+    string lexical = longPath.ToString();
+    string qualified = lexical.StartsWith(@"\\", StringComparison.Ordinal) ? @"\\?\UNC\" + lexical.Substring(2) : @"\\?\" + lexical;
     Info i; var p = new StringBuilder(32768);
     uint n = GetFinalPathNameByHandle(f, p, (uint)p.Capacity, 0);
     return n > 0 && n < p.Capacity && GetFileInformationByHandle(f, out i) && i.links == 1 &&
-      (@"\\?\" + expected).Equals(p.ToString(), StringComparison.OrdinalIgnoreCase);
+      qualified.Equals(p.ToString(), StringComparison.OrdinalIgnoreCase);
   }
 }
 '@
+  if ($WaitForGrant) { [Console]::WriteLine('READY'); [Console]::Out.Flush() }
+  $req = [Console]::In.ReadToEnd() | ConvertFrom-Json
+  $root = [IO.Path]::GetFullPath([string]$req.root)
+  if ($req.placementDigest -cnotmatch '^[a-f0-9]{64}$' -or $req.files.Count -ne 2 -or
+      ([IO.Path]::GetFileName([string]$req.files[0].path) -cnotmatch '^Combined-Execution-(Sequencing-)?Plan\.md$') -or
+      [IO.Path]::GetFileName([string]$req.files[1].path) -cne 'PROJECT_STATE.md') { throw 'INVALID_INPUT' }
   # Recheck the validated protected bytes under the SQLite authority transaction. Hold them
   # through both writes so revoking the grant and applying it have a defined order.
   $protected = @(@{path=(Join-Path ([string]$req.privateDirectory) 'router-config.json'); sha256=$req.configSha256})

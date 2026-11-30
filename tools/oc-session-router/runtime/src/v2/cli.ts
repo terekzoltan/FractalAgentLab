@@ -150,7 +150,7 @@ async function runCliAction(argv: string[], diagnostics?: PreparationDiagnostics
   };
   const mutationView = (operation: Operation) => operationMutationView(operation, store, project);
   try {
-    if (action === "apply-epic-placement") return applyPlacement(store, configurationPath, readRequest<PlacementApply>());
+    if (action === "apply-epic-placement") return await applyPlacement(store, configurationPath, readRequest<PlacementApply>());
     if (action === "check-late-result" || action === "attach-late-result") {
       const result = await engine().attachLate(readRequest<LateResultRequest>(), action === "attach-late-result");
       return { ...operationView(result.operation, store), verifiedOnly: result.verifiedOnly,

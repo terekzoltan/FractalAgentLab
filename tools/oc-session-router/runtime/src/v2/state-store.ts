@@ -134,16 +134,22 @@ export class OperationStore {
   }
 
   /** Serialize the local two-file writer with Owner amendments and pause changes. */
-  withPlacementAuthority<T>(workId: string, expectedRevision: string, apply: () => T): T {
-    return this.transaction(() => {
+  async withPlacementAuthority<T>(workId: string, expectedRevision: string, apply: () => Promise<T>): Promise<T> {
+    // One CLI invocation owns this connection. Only the admitted byte write runs under the lock.
+    try { this.db.exec("BEGIN IMMEDIATE"); }
+    catch { throw new StoreError("STORE_UNAVAILABLE"); }
+    try {
       const row = this.db.prepare("SELECT paused,context_json FROM work_items WHERE work_id=?").get(workId);
       if (!row || row.paused === 1) throw new StoreError("WORK_PAUSED");
       const context = JSON.parse(String(row.context_json)) as WorkContext;
       const auth = this.authorization(context);
       if (!context.epicPlacement || auth.revision !== expectedRevision) throw new StoreError("AUTHORIZATION_CHANGED");
       if (!auth.allowedEffects.includes("WORKSPACE_WRITE")) throw new StoreError("EFFECT_NOT_ALLOWED");
-      return apply();
-    });
+      return await apply();
+    } finally {
+      // This transaction only fences the Owner authority reads; the receipts belong to the writer.
+      this.db.exec("ROLLBACK");
+    }
   }
 
   private row(operationId: string): Row {

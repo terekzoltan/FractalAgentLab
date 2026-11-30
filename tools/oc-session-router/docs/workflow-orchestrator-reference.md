@@ -88,7 +88,10 @@ A separate `refresh-state` after placement records the projection's own hashes.
 The apply reads the canonical configuration in the private state root and holds
 its verified bytes and any evidence file open across both edits. A pause or grant
 revocation that precedes admission prevents the write. The local writer shares
-the existing SQLite store with the other router operations. Its four-second
+the existing SQLite store with the other router operations. PowerShell starts
+and loads the handle verifier before the router acquires the write lock. After
+the worker signals readiness, FAL rechecks the Owner work and writes the grant
+to its private stdin. The four-second
 timeout bounds write-lock contention inside the five-second store busy timeout.
 An interrupted writer returns UNCERTAIN. Inspect and retry the same operation
 against its durable evidence. Preserve the sole store for enrolled participants.
