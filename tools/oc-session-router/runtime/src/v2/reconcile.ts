@@ -44,14 +44,14 @@ export function isTerminalMessage(message: OpenCodeMessage): boolean {
 }
 
 /** Shared by POST completion and GET recovery; no observation-time or template input. */
-export function outcomeForMessage(message: OpenCodeMessage): TerminalOutcome {
+export function outcomeForMessage(message: OpenCodeMessage, retainAgent = false): TerminalOutcome {
   if (!isTerminalMessage(message) || message.role !== "assistant" || !message.parentId?.startsWith("msg")) throw new StoreError("INVALID_INPUT");
   const execution = message.error === true ? "FAILED" : "COMPLETED";
   const evidence = { session: message.session, messageId: message.id, rootMessageId: message.parentId, text: message.text, execution };
   return {
     execution,
     evidenceReferences: [`opencode-message-sha256:${digest(evidence)}`],
-    response: { messageId: message.id, rootMessageId: message.parentId, text: message.text },
+    response: { messageId: message.id, rootMessageId: message.parentId, text: message.text, ...(retainAgent && message.agent ? { agent: message.agent } : {}) },
     ...(message.error === true ? { reason: "REMOTE_EXECUTION_FAILED" } : {}),
   };
 }
@@ -96,7 +96,7 @@ export async function reconcileOperation(
     activity = message.error === true ? "FAILED" : "COMPLETED";
     cursor = undefined;
     observed("TERMINAL_EXECUTION_OBSERVED", "PENDING", message);
-    const outcome = outcomeForMessage(message);
+    const outcome = outcomeForMessage(message, operation.action.command === "meta-place-epic");
     if (proof) {
       // Keep actual immediate parent distinct from the proven original operation root.
       outcome.response = { ...outcome.response!, rootMessageId: operation.messageId, parentMessageId: message.parentId! };

@@ -170,6 +170,7 @@ test("wait returns pending Owner attention without interrupt, resend or completi
   assert.equal(result.exitCode, 0);
   assert.equal(result.value.disposition, "OWNER_ATTENTION_REQUIRED");
   assert.equal(result.value.execution, "PENDING");
+  assert.equal((result.value.timeline as Output).completedAt, null);
   assert.equal(result.value.sessionInterrupted, false);
   assert.equal(f.state.posts.length, 1);
   assert.equal(f.state.postClosedEarly, false);
@@ -181,6 +182,11 @@ test("wait returns pending Owner attention without interrupt, resend or completi
   await eventually(() => f.store.getOperation(id).completedAt !== null, "same operation completes");
   const completed = await runCli(f.root, "wait", ["--operation-id", id, "--wait-ms", "0"]);
   assert.equal(completed.value.execution, "COMPLETED");
+  const stored = f.store.getOperation(id);
+  assert.deepEqual(completed.value.timeline, {
+    preparedAt: stored.createdAt, dispatchStartedAt: stored.dispatchStartedAt,
+    acknowledgedAt: stored.acknowledgedAt, completedAt: stored.completedAt,
+  });
 });
 
 test("read-source is offline and refresh-state only writes the enrolled observed block", async t => {

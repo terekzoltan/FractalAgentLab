@@ -42,6 +42,9 @@ export interface TargetBinding {
   roles: Record<string, RoleBinding>;
   /** Explicit Owner enrollment, only the marked observed-progress block; never lane authority. */
   stateProjection?: { path: string; instructionReference: string };
+  /** Protected operator pins binding each placement to its original Owner work envelope. */
+  epicPlacementPaths?: {combined: string; state: string};
+  epicPlacementGrants?: Record<string, { instructionReference: string; authorizationRevision: string }>;
   /** Reviewed project commands; cannot override the core lifecycle role rules. */
   commands?: Record<string, { capability: Capability; effect: Effect }>;
 }
@@ -79,6 +82,7 @@ const rules: Record<string, { capability: Capability; effect: Effect }> = {
 export function commandRule(command: string, role: RoleBinding, target?: TargetBinding): Effect {
   const rule = Object.hasOwn(rules, command) ? rules[command]
     : target?.commands && Object.hasOwn(target.commands, command) ? target.commands[command] : undefined;
+  if (command === "meta-place-epic" && (rule?.capability !== "META" || rule.effect !== "READ_ONLY" || !role.allowedCommands?.includes(command))) throw new RouterError("PLACEMENT_NOT_ENROLLED");
   if (!rule || rule.capability !== role.capability || !["READ_ONLY", "WORKSPACE_WRITE", "LOCAL_COMMIT"].includes(rule.effect) ||
       (rule.effect === "LOCAL_COMMIT" && role.capability !== "META") || (role.allowedCommands && !role.allowedCommands.includes(command))) {
     throw new RouterError("ROLE_COMMAND_NOT_ALLOWED");

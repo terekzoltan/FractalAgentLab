@@ -34,6 +34,6 @@ try {
   if((Hash-Bytes ([IO.File]::ReadAllBytes($backup))) -cne $request.expectedSha256){ @{status='DRIFT_RECOVERABLE';reason='DISPLACED_STATE_CHANGED';recoveryFile=[IO.Path]::GetFileName($backup)}|ConvertTo-Json -Compress; $backup=$null; exit 0 }
   if((Hash-Bytes ([IO.File]::ReadAllBytes($file))) -cne (Hash-Bytes $utf8.GetBytes($next))){ @{status='DEFERRED';reason='POST_WRITE_STATE_CHANGED';recoveryFile=[IO.Path]::GetFileName($backup)}|ConvertTo-Json -Compress; $backup=$null; exit 0 }
   [IO.File]::Delete($backup); $backup=$null
-  @{status='UPDATED'}|ConvertTo-Json -Compress
+  @{status='UPDATED';beforeSha256=$request.expectedSha256;afterSha256=(Hash-Bytes $utf8.GetBytes($next))}|ConvertTo-Json -Compress
 } catch { @{status='DEFERRED';reason='STATE_WRITE_FAILED';recoveryFile=if($backup){[IO.Path]::GetFileName($backup)}else{$null}}|ConvertTo-Json -Compress }
 finally { if($temporary -and [IO.File]::Exists($temporary)){[IO.File]::Delete($temporary)}; if($held){$mutex.ReleaseMutex()}; if($mutex){$mutex.Dispose()} }

@@ -47,7 +47,7 @@ function Resolve-WTRelative([string]$Root,[string]$Relative) {
 }
 function Assert-WTDefinition([string]$Relative,[string]$Kind) {
     if ($Kind -eq 'command' -and $Relative -cmatch '^commands/[a-zA-Z0-9][a-zA-Z0-9._-]*\.md$') { return }
-    if ($Kind -eq 'agent' -and $Relative -cmatch '^agents/review-[a-z0-9._-]+\.md$') { return }
+    if ($Kind -eq 'agent' -and ($Relative -cmatch '^agents/review-[a-z0-9._-]+\.md$' -or $Relative -ceq 'agents/meta-placement-decision.md')) { return }
     if ($Kind -eq 'skill' -and $Relative -cmatch '^(skills/)?[a-z0-9][a-z0-9._-]*/.+\.(md|py|ps1|json|yaml|yml|txt|sh)$' -and $Relative -notmatch '(?i)(^|/)(auth|credentials|secrets|opencode)(\.|/)') { return }
     throw 'UNMANAGED_PATH: only named workflow command, review-agent and skill source files are allowed.'
 }

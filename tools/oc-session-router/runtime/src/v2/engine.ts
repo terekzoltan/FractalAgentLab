@@ -1,3 +1,4 @@
+import { DECIDER, PLACEMENT, grantFor, placementProposal, verifyDecider } from "./epic-placement.js";
 import { speedModel } from "./speed-mode.js";
 import type { ActionInput, Effect, Json, Operation, WorkContext, WorkView } from "./contracts.js";
 import { digest, participantKey, StoreError, text } from "./contracts.js";
@@ -19,7 +20,7 @@ import { assertPreviewCurrent, handoffBinding, inspectHandoffBoundary, renderHan
 import { assertMaintenanceSnapshot, assertMaintenanceEnabled, validateMaintenancePreview, type MaintenancePreview } from "./orchestrator-maintenance.js";
 export type { SourceReference } from "./context-packet.js";
 
-export type Adapter = Pick<OpenCodeAdapter, "getSession" | "getStatus" | "listCommands" | "getMessage" | "getHistory" | "submitCommand" | "submitMessage" | "summarize"> & Partial<Pick<OpenCodeAdapter, "getModelInfo" | "getPendingInteractions">>;
+export type Adapter = Pick<OpenCodeAdapter, "getSession" | "getStatus" | "listCommands" | "getMessage" | "getHistory" | "submitCommand" | "submitMessage" | "summarize"> & Partial<Pick<OpenCodeAdapter, "getModelInfo" | "getPendingInteractions" | "placementPermissions">>;
 export type AdapterFactory = (target: OpenCodeTarget, credentials: OpenCodeCredentials, options?: AdapterOptions) => Adapter;
 export interface SubmitRequest {
   workId: string;
@@ -67,6 +68,7 @@ export class RouterEngine {
   openWork(context: WorkContext) {
     const target = this.configuration.targets[context.target];
     if (!target || !sameDirectory(target.directory, context.directory)) throw new RouterError("TARGET_DIRECTORY_MISMATCH");
+    if (context.epicPlacement !== undefined) grantFor(context, target, digest(context));
     return this.store.openWork(context);
   }
 
@@ -274,6 +276,12 @@ export class RouterEngine {
     phase?.("WORK_CONTEXT");
     const work = this.store.getWork(request.workId);
     const existing = work.operations.find(operation => operation.action.actionKey === request.actionKey);
+    if (work.context.epicPlacement) {
+      if (command !== PLACEMENT || kind !== "LIFECYCLE" || normalized.arguments || normalized.sources.length ||
+          normalized.predecessor || effort || request.recipientRole !== work.context.epicPlacement.recipientRole) throw new StoreError("EFFECT_NOT_ALLOWED");
+      const old = work.operations.find(operation => operation.action.command === PLACEMENT);
+      if (old && !existing) return { operation: old, created: false };
+    }
     if (existing) {
       if (existing.action.input.requestDigest !== requestDigest) throw new StoreError("INPUT_CONFLICT");
       return { operation: existing, created: false };
@@ -285,6 +293,7 @@ export class RouterEngine {
       throw new RouterError("TRACK_EFFORT_ROLE_NOT_ALLOWED");
     }
     const effect: Effect = kind === "LIFECYCLE" ? commandRule(command, role, target) : kind === "RESTORE" ? "SESSION_MAINTENANCE" : "READ_ONLY";
+    const placement = command === PLACEMENT ? placementProposal(work, target, request.recipientRole) : undefined;
     if (kind === "RESTORE" && role.capability === "ORCHESTRATOR") throw new RouterError("ORCHESTRATOR_RESTORE_REQUIRES_PREVIEW");
     if (!work.authorization.allowedEffects.includes(effect)) throw new StoreError("EFFECT_NOT_ALLOWED");
     if (!["LIFECYCLE", "CLARIFICATION", "RESTORE"].includes(kind)) throw new RouterError("ACTION_KIND_UNSUPPORTED");
@@ -337,6 +346,15 @@ export class RouterEngine {
       if (registry.problem || matches.length !== 1) throw new RouterError("COMMAND_UNAVAILABLE");
       // Freeze selected command semantics only, never the entire live registry.
       const selected = matches[0]!;
+      if (placement) {
+        await verifyDecider(adapter, selected);
+        input.agent = DECIDER;
+        input.arguments = placement.args;
+        input.packet = packetSummary(placement.args, []) as unknown as Json;
+        input.placementDigest = placement.placementDigest;
+        input.placementFiles = placement.files as unknown as Json;
+        input.placementRevision = work.authorization.revision;
+      }
       input.commandDefinition = { name: selected.name, template: selected.template };
       for (const key of ["agent", "model", "subtask"] as const) {
         if (selected[key] !== undefined) (input.commandDefinition as Record<string, Json>)[key] = selected[key]!;
@@ -457,6 +475,12 @@ export class RouterEngine {
       const selected = matches[0]!;
       const actual: Record<string, Json> = { name: selected.name, template: selected.template };
       for (const key of ["agent", "model", "subtask"] as const) if (selected[key] !== undefined) actual[key] = selected[key]!;
+      if (operation.action.command === PLACEMENT) {
+        const target = this.configuration.targets[work.context.target]!;
+        const proposal = placementProposal(work, target, operation.action.recipientRole);
+        if (operation.action.input.placementDigest !== proposal.placementDigest || operation.action.input.agent !== DECIDER) throw new RouterError("PLACEMENT_GRANT_UNAVAILABLE");
+        await verifyDecider(adapter, selected);
+      }
       if (digest(actual) !== digest(operation.action.input.commandDefinition)) throw new RouterError("COMMAND_CHANGED_BEFORE_SEND");
     }
     const input = operation.action.input;
@@ -496,7 +520,7 @@ export class RouterEngine {
     if (message.role !== "assistant" || message.session !== operation.action.participant.session || message.parentId !== operation.messageId) throw new RouterError("RESPONSE_IDENTITY_MISMATCH");
     this.store.acknowledge(operation.operationId, { rootMessageId: operation.messageId, responseMessageId: message.id });
     // A synchronous installed-command response is attributable; interpretation stays separate.
-    if (isTerminalMessage(message)) this.store.finish(operation.operationId, outcomeForMessage(message));
+    if (isTerminalMessage(message)) this.store.finish(operation.operationId, outcomeForMessage(message, operation.action.command === PLACEMENT));
   }
 
   async reconcile(operationId: string) {
