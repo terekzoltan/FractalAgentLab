@@ -3,7 +3,7 @@ $ErrorActionPreference = 'Stop'
 $utf8 = New-Object System.Text.UTF8Encoding($false, $true)
 [Console]::InputEncoding = $utf8
 [Console]::OutputEncoding = $utf8
-$mutex = $null; $held = $false; $temporary = $null; $backup = $null
+$mutexes = @(); $temporary = $null; $backup = $null
 function Hash-Bytes([byte[]]$Bytes) {
   $hash = [Security.Cryptography.SHA256]::Create()
   try { return ([BitConverter]::ToString($hash.ComputeHash($Bytes))).Replace('-','').ToLowerInvariant() } finally { $hash.Dispose() }
@@ -16,10 +16,13 @@ try {
   for($current=$file; $current; $current=[IO.Path]::GetDirectoryName($current)) {
     if ((Test-Path -LiteralPath $current) -and ((Get-Item -LiteralPath $current -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'PATH_UNSAFE' }
   }
-  $name = 'Local\FAL.ObservedProgress.' + (Hash-Bytes $utf8.GetBytes($file.ToLowerInvariant()))
-  $mutex = New-Object Threading.Mutex($false,$name)
-  try { $held=$mutex.WaitOne(0) } catch [Threading.AbandonedMutexException] { $held=$true }
-  if(-not $held){ @{status='DEFERRED';reason='STATE_WRITER_BUSY'}|ConvertTo-Json -Compress; exit 0 }
+  foreach ($key in @($file.ToLowerInvariant(),(Get-Item -LiteralPath $file -Force).FullName.ToLowerInvariant()) | Select-Object -Unique) {
+    $name = 'Local\FAL.ObservedProgress.' + (Hash-Bytes $utf8.GetBytes($key))
+    $mutex = New-Object Threading.Mutex($false,$name)
+    try { $held=$mutex.WaitOne(0) } catch [Threading.AbandonedMutexException] { $held=$true }
+    if(-not $held){ $mutex.Dispose(); @{status='DEFERRED';reason='STATE_WRITER_BUSY'}|ConvertTo-Json -Compress; exit 0 }
+    $mutexes += $mutex
+  }
   $before=[IO.File]::ReadAllBytes($file)
   if((Hash-Bytes $before) -cne $request.expectedSha256){ @{status='DEFERRED';reason='STATE_CHANGED'}|ConvertTo-Json -Compress; exit 0 }
   $text=$utf8.GetString($before); $startMarker='<!-- FAL-OBSERVED-PROGRESS:BEGIN -->'; $endMarker='<!-- FAL-OBSERVED-PROGRESS:END -->'
@@ -34,6 +37,6 @@ try {
   if((Hash-Bytes ([IO.File]::ReadAllBytes($backup))) -cne $request.expectedSha256){ @{status='DRIFT_RECOVERABLE';reason='DISPLACED_STATE_CHANGED';recoveryFile=[IO.Path]::GetFileName($backup)}|ConvertTo-Json -Compress; $backup=$null; exit 0 }
   if((Hash-Bytes ([IO.File]::ReadAllBytes($file))) -cne (Hash-Bytes $utf8.GetBytes($next))){ @{status='DEFERRED';reason='POST_WRITE_STATE_CHANGED';recoveryFile=[IO.Path]::GetFileName($backup)}|ConvertTo-Json -Compress; $backup=$null; exit 0 }
   [IO.File]::Delete($backup); $backup=$null
-  @{status='UPDATED'}|ConvertTo-Json -Compress
+  @{status='UPDATED';beforeSha256=$request.expectedSha256;afterSha256=(Hash-Bytes $utf8.GetBytes($next))}|ConvertTo-Json -Compress
 } catch { @{status='DEFERRED';reason='STATE_WRITE_FAILED';recoveryFile=if($backup){[IO.Path]::GetFileName($backup)}else{$null}}|ConvertTo-Json -Compress }
-finally { if($temporary -and [IO.File]::Exists($temporary)){[IO.File]::Delete($temporary)}; if($held){$mutex.ReleaseMutex()}; if($mutex){$mutex.Dispose()} }
+finally { if($temporary -and [IO.File]::Exists($temporary)){[IO.File]::Delete($temporary)}; foreach($mutex in $mutexes){$mutex.ReleaseMutex();$mutex.Dispose()} }

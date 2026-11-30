@@ -127,6 +127,12 @@ result text private. Delivery is `NOT_SENT`, `POSSIBLE`, or
 `outputAvailable` and the responsible role's immutable interpretation are further
 separate facts. Completion or text alone is never product acceptance.
 
+The retained operation view includes a UTC `timeline` with preparation, dispatch
+start, acknowledgement and completion timestamps. An absent event stays null.
+These timestamps describe router bookkeeping, including late reconciliation.
+For retrospective timing, bind a usable output to its own dated evidence.
+Elapsed dispatch time can include waiting and does not measure active labor.
+
 ## Recover without resending
 
 Use the same operation identity. A zero wait is a stored snapshot without network:

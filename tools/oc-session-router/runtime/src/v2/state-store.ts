@@ -133,6 +133,25 @@ export class OperationStore {
     }
   }
 
+  /** Serialize the local two-file writer with Owner amendments and pause changes. */
+  async withPlacementAuthority<T>(workId: string, expectedRevision: string, apply: () => Promise<T>): Promise<T> {
+    // One CLI invocation owns this connection. Only the admitted byte write runs under the lock.
+    try { this.db.exec("BEGIN IMMEDIATE"); }
+    catch { throw new StoreError("STORE_UNAVAILABLE"); }
+    try {
+      const row = this.db.prepare("SELECT paused,context_json FROM work_items WHERE work_id=?").get(workId);
+      if (!row || row.paused === 1) throw new StoreError("WORK_PAUSED");
+      const context = JSON.parse(String(row.context_json)) as WorkContext;
+      const auth = this.authorization(context);
+      if (!context.epicPlacement || auth.revision !== expectedRevision) throw new StoreError("AUTHORIZATION_CHANGED");
+      if (!auth.allowedEffects.includes("WORKSPACE_WRITE")) throw new StoreError("EFFECT_NOT_ALLOWED");
+      return await apply();
+    } finally {
+      // This transaction only fences the Owner authority reads; the receipts belong to the writer.
+      this.db.exec("ROLLBACK");
+    }
+  }
+
   private row(operationId: string): Row {
     text(operationId);
     const row = this.db.prepare(`SELECT o.*, r.outcome_json, r.result_digest, r.interpretation_json
@@ -308,6 +327,17 @@ export class OperationStore {
       const authorization = this.authorization(JSON.parse(String(work.context_json)) as WorkContext);
       if (expectedAuthorizationRevision !== undefined && expectedAuthorizationRevision !== authorization.revision) throw new StoreError("AUTHORIZATION_CHANGED");
       if (!authorization.allowedEffects.includes(action.effect)) throw new StoreError("EFFECT_NOT_ALLOWED");
+      const context = JSON.parse(String(work.context_json)) as WorkContext;
+      if (context.epicPlacement) {
+        if (action.command !== "meta-place-epic" || action.kind !== "LIFECYCLE" || action.effect !== "READ_ONLY" ||
+            action.recipientRole !== context.epicPlacement.recipientRole || action.input.placementRevision !== authorization.revision) throw new StoreError("EFFECT_NOT_ALLOWED");
+        const previous = this.db.prepare("SELECT operation_id FROM operations WHERE work_id=? LIMIT 1").get(action.workId);
+        if (previous) {
+          const old = this.getOperation(String(previous.operation_id));
+          if (old.action.input.placementDigest !== action.input.placementDigest || old.participantKey !== key) throw new StoreError("INPUT_CONFLICT");
+          return { operationId: old.operationId, created: false };
+        }
+      }
       if (action.predecessor) {
         const previous = this.row(action.predecessor);
         if (previous.work_id !== action.workId || !previous.completed_at ||

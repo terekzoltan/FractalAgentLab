@@ -4,6 +4,8 @@ export type Json = null | boolean | number | string | Json[] | { [key: string]: 
 export type Effect = "READ_ONLY" | "WORKSPACE_WRITE" | "LOCAL_COMMIT" | "SESSION_MAINTENANCE" | "ORCHESTRATOR_HANDOFF";
 
 export interface WorkContext {
+  /** One exact operator-pinned placement. Other lifecycle commands require separate work. */
+  epicPlacement?: import("./epic-placement.js").EpicPlacement;
   /** Owner-selected mode frozen with the work; omitted means Standard. */
   speedMode?: "standard" | "fast";
   workId: string;
@@ -77,7 +79,7 @@ export interface TerminalOutcome {
   execution: "COMPLETED" | "FAILED";
   /** Actual terminal evidence, not inference from idle, timeout or process death. */
   evidenceReferences: string[];
-  response?: { messageId: string; rootMessageId?: string; parentMessageId?: string; text: string };
+  response?: { messageId: string; agent?: string; rootMessageId?: string; parentMessageId?: string; text: string };
   /** Historical accepted artifact; never fabricated as an OpenCode message. */
   artifact?: { text: string; sha256: string };
   /** Explicit manual adoption, never fabricated as native command correlation. */

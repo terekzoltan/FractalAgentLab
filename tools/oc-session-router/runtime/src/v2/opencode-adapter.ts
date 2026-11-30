@@ -220,6 +220,28 @@ export class OpenCodeAdapter {
     });
   }
 
+  /** Verify the effective decision agent and all session-level permission overrides. */
+  async placementPermissions(): Promise<AdapterReply<boolean>> {
+    const session = await this.#read(this.#sessionPath(), value => {
+      const raw = record(value), overrides = raw.permission;
+      return raw.id === this.#session && (overrides === undefined || (Array.isArray(overrides) && overrides.every(rule => record(rule).action === "deny")));
+    });
+    if (!session.value || session.problem) return session;
+    return this.#read("/agent", value => {
+      if (!Array.isArray(value)) throw new ShapeError("INVALID_RESPONSE");
+      const entries = value.map(record).filter(item => item.name === "meta-placement-decision");
+      const agent = entries[0];
+      if (entries.length !== 1 || agent?.mode !== "primary" || !Array.isArray(agent.permission)) return false;
+      // OpenCode evaluates rules in reverse order. A final wildcard denial covers new tools too.
+      const rules = agent.permission.map(record);
+      for (const rule of rules.reverse()) {
+        if (rule.action !== "deny") return false;
+        if (rule.permission === "*" && rule.pattern === "*") return true;
+      }
+      return false;
+    });
+  }
+
   async listCommands(): Promise<AdapterReply<OpenCodeCommand[]>> {
     return this.#read("/command", value => {
       if (!Array.isArray(value)) throw new ShapeError("INVALID_RESPONSE");

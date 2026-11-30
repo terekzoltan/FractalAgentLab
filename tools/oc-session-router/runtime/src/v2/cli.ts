@@ -17,6 +17,7 @@ import type { ManualContinuationRequest } from "./manual-continuation.js";
 import type { OwnerStoppedRequest } from "./owner-resolution.js";
 import type { OwnerFilingRequest } from "./owner-filing.js";
 import type { LateResultRequest } from "./late-result.js";
+import { PLACEMENT, applyPlacement, type PlacementApply } from "./epic-placement.js";
 import { waitingForOwner } from "./owner-attention.js";
 
 const here = fileURLToPath(import.meta.url);
@@ -47,6 +48,10 @@ export function operationView(operation: Operation, store?: OperationStore) {
   return {
     operationId: operation.operationId, workId: operation.action.workId,
     inputDigest: operation.inputDigest,
+    timeline: {
+      preparedAt: operation.createdAt, dispatchStartedAt: operation.dispatchStartedAt,
+      acknowledgedAt: operation.acknowledgedAt, completedAt: operation.completedAt,
+    },
     authorizationRevision: operation.authorizationRevision ?? null,
     actionKey: operation.action.actionKey, recipientRole: operation.action.recipientRole,
     kind: operation.action.kind, command: operation.action.command,
@@ -91,7 +96,7 @@ export async function retainExecutor(stateRoot: string, configurationPath: strin
 /** Control-session maintenance must never refresh an enrolled project file. */
 export function operationMutationView(operation: Operation, store: OperationStore | undefined, project: (workId: string) => unknown) {
   return { ...operationView(operation, store), stateProjection:
-    operation.action.kind === "ORCHESTRATOR_HANDOFF" || operation.action.kind === "RECOVERED_RESULT" || operation.action.input.orchestratorMaintenance === true
+    operation.action.command === PLACEMENT || operation.action.kind === "ORCHESTRATOR_HANDOFF" || operation.action.kind === "RECOVERED_RESULT" || operation.action.input.orchestratorMaintenance === true
       ? { status: "NOT_APPLICABLE" } : project(operation.action.workId) };
 }
 
@@ -104,13 +109,13 @@ export async function runCli(argv: string[]): Promise<unknown> {
 async function runCliAction(argv: string[], diagnostics?: PreparationDiagnostics): Promise<unknown> {
   const [action, ...rest] = argv;
   if (!action || action === "help" || action === "--help") return {
-    interface: "fal-router/v2", actions: ["open-work", "amend-work", "adopt-manual-continuation", "resolve-owner-stopped", "check-owner-filing", "resolve-owner-filing", "check-late-result", "attach-late-result", "submit", "compact", "restore", "inspect", "read-result", "read-source", "refresh-state", "wait", "reconcile", "interpret", "observe-session", "record-pause", "import-legacy"],
+    interface: "fal-router/v2", actions: ["open-work", "apply-epic-placement", "amend-work", "adopt-manual-continuation", "resolve-owner-stopped", "check-owner-filing", "resolve-owner-filing", "check-late-result", "attach-late-result", "submit", "compact", "restore", "inspect", "read-result", "read-source", "refresh-state", "wait", "reconcile", "interpret", "observe-session", "record-pause", "import-legacy"],
     configuration: "Private router-config.json; credentials are process environment only.",
   };
-  if (!["open-work", "amend-work", "adopt-manual-continuation", "resolve-owner-stopped", "check-owner-filing", "resolve-owner-filing", "check-late-result", "attach-late-result", "submit", "compact", "restore", "inspect", "read-result", "read-source", "refresh-state", "wait", "reconcile", "interpret", "observe-session", "record-pause", "import-legacy", "execute-operation"].includes(action)) throw new RouterError("ACTION_UNSUPPORTED");
+  if (!["open-work", "apply-epic-placement", "amend-work", "adopt-manual-continuation", "resolve-owner-stopped", "check-owner-filing", "resolve-owner-filing", "check-late-result", "attach-late-result", "submit", "compact", "restore", "inspect", "read-result", "read-source", "refresh-state", "wait", "reconcile", "interpret", "observe-session", "record-pause", "import-legacy", "execute-operation"].includes(action)) throw new RouterError("ACTION_UNSUPPORTED");
   const values = options(rest);
   const actionOptions: Record<string, string[]> = {
-    "open-work": ["--request"], "amend-work": ["--request"], submit: ["--request"], compact: ["--request"], restore: ["--request"],
+    "apply-epic-placement": ["--request"], "open-work": ["--request"], "amend-work": ["--request"], submit: ["--request"], compact: ["--request"], restore: ["--request"],
     inspect: ["--operation-id", "--work-id"], "read-result": ["--operation-id"], wait: ["--operation-id", "--wait-ms"],
     reconcile: ["--operation-id"], interpret: ["--request"], "observe-session": ["--work-id", "--role"],
     "record-pause": ["--request"], "import-legacy": ["--request"], "execute-operation": ["--operation-id", "--idle-wait-ms"],
@@ -145,6 +150,7 @@ async function runCliAction(argv: string[], diagnostics?: PreparationDiagnostics
   };
   const mutationView = (operation: Operation) => operationMutationView(operation, store, project);
   try {
+    if (action === "apply-epic-placement") return await applyPlacement(store, configurationPath, readRequest<PlacementApply>());
     if (action === "check-late-result" || action === "attach-late-result") {
       const result = await engine().attachLate(readRequest<LateResultRequest>(), action === "attach-late-result");
       return { ...operationView(result.operation, store), verifiedOnly: result.verifiedOnly,
@@ -170,7 +176,7 @@ async function runCliAction(argv: string[], diagnostics?: PreparationDiagnostics
       // Opening local intent does not need a server or credentials.
       const localEngine = new RouterEngine(store, configuration, { username: "", password: "" });
       const work = localEngine.openWork(context);
-      return { workId: work.context.workId, target: work.context.target, paused: work.paused, operationCount: work.operations.length, autoAdvance: false, stateProjection: project(work.context.workId) };
+      return { workId: work.context.workId, target: work.context.target, paused: work.paused, operationCount: work.operations.length, autoAdvance: false, stateProjection: context.epicPlacement ? {status:"NOT_APPLICABLE"} : project(work.context.workId) };
     }
     if (action === "amend-work") {
       const amended = store.amendWork(readRequest<OwnerAmendmentRequest>());
@@ -199,7 +205,7 @@ async function runCliAction(argv: string[], diagnostics?: PreparationDiagnostics
     if (action === "record-pause") {
       const request = readRequest<{ workId: string; paused: boolean; instructionReference: string }>();
       store.recordOwnerPause(request.workId, request.paused, request.instructionReference);
-      return { workId: request.workId, paused: request.paused, sessionInterrupted: false, stateProjection: project(request.workId) };
+      return { workId: request.workId, paused: request.paused, sessionInterrupted: false, stateProjection: store.getWork(request.workId).context.epicPlacement ? {status:"NOT_APPLICABLE"} : project(request.workId) };
     }
     if (action === "interpret") {
       const request = readRequest<{ operationId: string; responsibleRole: string; decision: string; evidenceReferences: string[]; resultDigest?: string }>();
@@ -266,7 +272,7 @@ async function runCliAction(argv: string[], diagnostics?: PreparationDiagnostics
           }
           const permanentPreparationFailure = ["SOURCE_CHANGED", "SOURCE_UNAVAILABLE", "COMMAND_CHANGED_BEFORE_SEND", "COMMAND_EFFECT_CHANGED", "PARTICIPANT_BINDING_CHANGED", "PARTICIPANT_IDENTITY_MISMATCH", "ROLE_COMMAND_NOT_ALLOWED", "MODEL_CONFIGURATION_INVALID", "MAINTENANCE_BASELINE_CHANGED", "ORCHESTRATOR_COMPACT_IS_MANUAL"].includes(code);
           if (!operation.dispatchStartedAt && !operation.completedAt &&
-              (permanentPreparationFailure || operation.action.kind === "ORCHESTRATOR_HANDOFF" || operation.action.input.orchestratorMaintenance === true)) store.abandonPrepared(operationId, code);
+              (permanentPreparationFailure || operation.action.command === PLACEMENT || operation.action.kind === "ORCHESTRATOR_HANDOFF" || operation.action.input.orchestratorMaintenance === true)) store.abandonPrepared(operationId, code);
           return mutationView(store.getOperation(operationId));
         }
       }
