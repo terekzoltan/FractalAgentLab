@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, linkSync, mkdirSync, renameSync, rmdirSync, symlinkSync, unlinkSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, mkdirSync, realpathSync, renameSync, rmdirSync, symlinkSync, unlinkSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -222,7 +222,7 @@ test("an in-flight projection holding its final Replace cannot race the pair",{s
   const child=spawn("powershell.exe",["-NoProfile","-NonInteractive","-ExecutionPolicy","Bypass","-File",helper],{
     windowsHide:true,env:{...process.env,FAL_TEST_READY:ready,FAL_TEST_RELEASE:release},stdio:["pipe","pipe","pipe"]});
   const exited=new Promise<number|null>((done,reject)=>{child.once("close",done);child.once("error",reject)});
-  child.stdin.end(JSON.stringify({root:f.project,relativePath:sPath,expectedSha256:sha(preS),body:"Generated view"}));
+  child.stdin.end(JSON.stringify({root:realpathSync.native(f.project),relativePath:sPath,expectedSha256:sha(preS),body:"Generated view"}));
   try {
     for (let attempt=0; !existsSync(ready) && attempt<200; attempt++) await delay(30);
     assert.ok(existsSync(ready));

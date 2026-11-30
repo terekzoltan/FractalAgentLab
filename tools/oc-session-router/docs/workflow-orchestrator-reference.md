@@ -84,6 +84,8 @@ and operation-bound confirmation markers. To finish a partial transaction,
 repeat the same apply with the original inputs once both current byte states
 match the recorded phase. Preserve mixed or unconfirmed bytes for targeted
 recovery. Placement and ordinary State projection share the same Windows mutex.
+When an enrolled root is addressed by both DOS short and long spellings, deploy
+the compatible projection writer for that target before enabling placement.
 A separate `refresh-state` after placement records the projection's own hashes.
 The apply reads the canonical configuration in the private state root and holds
 its verified bytes and any evidence file open across both edits. A pause or grant

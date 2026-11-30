@@ -6,7 +6,7 @@ $utf8 = New-Object Text.UTF8Encoding($false, $true)
 [Console]::OutputEncoding = $utf8
 $handles = @()
 $readLocks = @()
-$mutex = $null; $held = $false
+$mutexes = @()
 $images = @{}
 $phase = 0
 $status = 'BLOCKED'
@@ -78,12 +78,16 @@ public static class PlacementHandle {
   }
   # Share the exact State mutex with the projection writer, including its final Replace.
   $statePath = [IO.Path]::GetFullPath((Join-Path $root $req.files[1].path))
-  $nameBytes = [IO.MemoryStream]::new($utf8.GetBytes($statePath.ToLowerInvariant()))
-  try { $name = 'Local\FAL.ObservedProgress.' + (Hash-Stream $nameBytes) } finally { $nameBytes.Dispose() }
-  $mutex = New-Object Threading.Mutex($false,$name)
-  try { $held=$mutex.WaitOne(0) } catch [Threading.AbandonedMutexException] { $held=$true }
   $reason = 'PLACEMENT_STATE_WRITER_BUSY'
-  if (-not $held) { throw $reason }
+  # Preserve the enrolled mutex for existing writers and share a long-name mutex across DOS aliases.
+  foreach ($key in @($statePath.ToLowerInvariant(),(Get-Item -LiteralPath $statePath -Force).FullName.ToLowerInvariant()) | Select-Object -Unique) {
+    $nameBytes = [IO.MemoryStream]::new($utf8.GetBytes($key))
+    try { $name = 'Local\FAL.ObservedProgress.' + (Hash-Stream $nameBytes) } finally { $nameBytes.Dispose() }
+    $mutex = New-Object Threading.Mutex($false,$name)
+    try { $held=$mutex.WaitOne(0) } catch [Threading.AbandonedMutexException] { $held=$true }
+    if (-not $held) { $mutex.Dispose(); throw $reason }
+    $mutexes += $mutex
+  }
   $receipts = Join-Path ([string]$req.privateDirectory) 'epic-placement-receipts'
   $base = Join-Path $receipts ([string]$req.placementDigest)
   $binding = [string]$req.operationId
@@ -177,7 +181,7 @@ public static class PlacementHandle {
   if ($reason -eq 'PLACEMENT_WRITE_UNCERTAIN' -or $reason -eq 'PLACEMENT_RECEIPT_UNCERTAIN') { $status = 'UNCERTAIN' }
 } finally {
   foreach ($handle in ($handles + $readLocks)) { $handle.Dispose() }
-  if ($held) { $mutex.ReleaseMutex() }; if ($mutex) { $mutex.Dispose() }
+  foreach ($mutex in $mutexes) { $mutex.ReleaseMutex(); $mutex.Dispose() }
 }
 @{status=$status; reason=$reason; confirmedFiles=$phase; observedSha256=$hashes;
   files=@($req.files | ForEach-Object { @{path=$_.path; beforeSha256=$_.before; afterSha256=$_.after} })} | ConvertTo-Json -Compress -Depth 4
