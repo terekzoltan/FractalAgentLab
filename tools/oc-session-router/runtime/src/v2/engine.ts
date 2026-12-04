@@ -1,4 +1,4 @@
-import { DECIDER, PLACEMENT, grantFor, placementProposal, verifyDecider } from "./epic-placement.js";
+import { DECIDER, PLACEMENT, placementProposal, verifyDecider } from "./epic-placement.js";
 import { speedModel } from "./speed-mode.js";
 import type { ActionInput, Effect, Json, Operation, WorkContext, WorkView } from "./contracts.js";
 import { digest, participantKey, StoreError, text } from "./contracts.js";
@@ -68,7 +68,7 @@ export class RouterEngine {
   openWork(context: WorkContext) {
     const target = this.configuration.targets[context.target];
     if (!target || !sameDirectory(target.directory, context.directory)) throw new RouterError("TARGET_DIRECTORY_MISMATCH");
-    if (context.epicPlacement !== undefined) grantFor(context, target, digest(context));
+    if (context.epicPlacement !== undefined) throw new RouterError("EPIC_PLACEMENT_DISABLED");
     return this.store.openWork(context);
   }
 
@@ -276,12 +276,7 @@ export class RouterEngine {
     phase?.("WORK_CONTEXT");
     const work = this.store.getWork(request.workId);
     const existing = work.operations.find(operation => operation.action.actionKey === request.actionKey);
-    if (work.context.epicPlacement) {
-      if (command !== PLACEMENT || kind !== "LIFECYCLE" || normalized.arguments || normalized.sources.length ||
-          normalized.predecessor || effort || request.recipientRole !== work.context.epicPlacement.recipientRole) throw new StoreError("EFFECT_NOT_ALLOWED");
-      const old = work.operations.find(operation => operation.action.command === PLACEMENT);
-      if (old && !existing) return { operation: old, created: false };
-    }
+    if (work.context.epicPlacement || command === PLACEMENT) throw new RouterError("EPIC_PLACEMENT_DISABLED");
     if (existing) {
       if (existing.action.input.requestDigest !== requestDigest) throw new StoreError("INPUT_CONFLICT");
       return { operation: existing, created: false };
@@ -293,7 +288,6 @@ export class RouterEngine {
       throw new RouterError("TRACK_EFFORT_ROLE_NOT_ALLOWED");
     }
     const effect: Effect = kind === "LIFECYCLE" ? commandRule(command, role, target) : kind === "RESTORE" ? "SESSION_MAINTENANCE" : "READ_ONLY";
-    const placement = command === PLACEMENT ? placementProposal(work, target, request.recipientRole) : undefined;
     if (kind === "RESTORE" && role.capability === "ORCHESTRATOR") throw new RouterError("ORCHESTRATOR_RESTORE_REQUIRES_PREVIEW");
     if (!work.authorization.allowedEffects.includes(effect)) throw new StoreError("EFFECT_NOT_ALLOWED");
     if (!["LIFECYCLE", "CLARIFICATION", "RESTORE"].includes(kind)) throw new RouterError("ACTION_KIND_UNSUPPORTED");
@@ -346,15 +340,6 @@ export class RouterEngine {
       if (registry.problem || matches.length !== 1) throw new RouterError("COMMAND_UNAVAILABLE");
       // Freeze selected command semantics only, never the entire live registry.
       const selected = matches[0]!;
-      if (placement) {
-        await verifyDecider(adapter, selected);
-        input.agent = DECIDER;
-        input.arguments = placement.args;
-        input.packet = packetSummary(placement.args, []) as unknown as Json;
-        input.placementDigest = placement.placementDigest;
-        input.placementFiles = placement.files as unknown as Json;
-        input.placementRevision = work.authorization.revision;
-      }
       input.commandDefinition = { name: selected.name, template: selected.template };
       for (const key of ["agent", "model", "subtask"] as const) {
         if (selected[key] !== undefined) (input.commandDefinition as Record<string, Json>)[key] = selected[key]!;

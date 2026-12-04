@@ -36,69 +36,19 @@ preserves JSON/exit status. Unicode JSON escapes keep values portable through
 Windows PowerShell output code pages. It does not install, build, read credentials
 from parameters or select a legacy engine.
 
-## Optional Epic placement v1 (Windows)
+## Retired Epic placement
 
-The operator enrolls the two exact project paths under the private target's
-`epicPlacementPaths` (`combined`, `state`). A Combined basename of
-`Combined-Execution-Plan.md` or `Combined-Execution-Sequencing-Plan.md` and
-the `PROJECT_STATE.md` basename are supported. Relative directories may differ.
-Enroll `meta-place-epic` as a META / READ_ONLY target command and explicitly
-allow it in the intended Meta role. Keep the private state root outside the project.
+Edit the Combined row and State pointer in a normal scoped Git diff and have
+a second reader review both files. The router rejects new placement work,
+submissions of `meta-place-epic`, and the old `apply-epic-placement` action.
 
-Open one dedicated work per Owner-authorized placement. The work includes both
-READ_ONLY and WORKSPACE_WRITE, its usual target, directory, scope, stopping
-point and instruction reference, and this operation-specific grant:
-
-```json
-{
-  "epicPlacement": {
-    "epic": "EX-01", "recipientRole": "Meta",
-    "combined": {"path": "ops/Combined-Execution-Plan.md", "after": "| EX-00 | Closed |", "line": "| EX-01 | Approved |", "beforeSha256": "<raw SHA-256>"},
-    "state": {"path": "ops/PROJECT_STATE.md", "after": "## Current", "line": "- EX-01 is ready for planning", "beforeSha256": "<raw SHA-256>"},
-    "evidence": {"path": "plans/EX-01.md", "sha256": "<raw SHA-256>"}
-  }
-}
-```
-
-Each anchor is a unique full line. Each insertion adds exactly one line after it.
-State pointers live outside the generated block. Optional evidence is one
-approved UTF-8 Markdown file of up to 16 KiB. The operator separately pins the
-work in the protected target's `epicPlacementGrants[workId]` with the exact
-`instructionReference` and `authorizationRevision` (the router's canonical
-digest of the original work context). Amending the work invalidates this pin.
-
-Use ordinary `submit` with only work ID, action key, Meta recipient and
-`meta-place-epic`. The checked command receives the frozen proposal, both file
-hashes, neighboring lines and supplied evidence. The dedicated
-`meta-placement-decision` agent has an effective wildcard deny and no session
-allow overrides. Meta can return HOLD if the context is insufficient. Read the
-retained operation result. The protected operator calls `apply-epic-placement`
-with exactly `workId`, `operationId`, `expectedAuthorizationRevision` and
-`expectedResultDigest`. The facade validates the protected grant and native
-Meta PLACE for the exact proposal. The decision alone changes no project bytes.
-
-The receipt reports before, expected after and observed hashes. APPLIED or
-ALREADY_APPLIED confirms both exact files. BLOCKED, PARTIAL and UNCERTAIN
-require inspection. The private state root holds verified original byte images
-and operation-bound confirmation markers. To finish a partial transaction,
-repeat the same apply with the original inputs once both current byte states
-match the recorded phase. Preserve mixed or unconfirmed bytes for targeted
-recovery. Placement and ordinary State projection share the same Windows mutex.
-When an enrolled root is addressed by both DOS short and long spellings, deploy
-the compatible projection writer for that target before enabling placement.
-A separate `refresh-state` after placement records the projection's own hashes.
-The apply reads the canonical configuration in the private state root and holds
-its verified bytes and any evidence file open across both edits. A pause or grant
-revocation that precedes admission prevents the write. The local writer shares
-the existing SQLite store with the other router operations. PowerShell starts
-and loads the handle verifier before the router acquires the write lock. After
-the worker signals readiness, FAL rechecks the Owner work and writes the grant
-to its private stdin. The four-second
-timeout bounds write-lock contention inside the five-second store busy timeout.
-An interrupted writer returns UNCERTAIN. Inspect and retry the same operation
-against its durable evidence. Preserve the sole store for enrolled participants.
-Open, submit and apply for this work preserve the State preimage. Other works
-retain their normal projection behavior. Use a separate work for a later lifecycle.
+Before updating an installation that enrolled placement, inspect its work IDs.
+Resolve any pending delivery or uncertain file write under the previous
+version using its original operation and private receipts. Keep that version
+until those operations are settled. Preserve the private state root across
+the update. Existing decisions remain available with `inspect` and
+`read-result`, and historical byte backups and confirmation markers remain
+in `epic-placement-receipts`. The pre-retirement CLI and its complete Windows fixture suite are available at Git revision `bfcc191`. The suite is also retained as `runtime/test/v2/epic-placement.before-retirement.ts` for operators qualifying that version.
 
 ## Actions
 
@@ -106,7 +56,6 @@ retain their normal projection behavior. Use a separate work for a later lifecyc
 |---|---|---|---|
 | `help` | none | none | Local interface description |
 | `open-work` | `-RequestPath` | `--request` | Register local work; no server required |
-| `apply-epic-placement` | `-RequestPath` | `--request` | Apply one authorized pair of insertions after the addressed Meta decision |
 | `amend-work` | `-RequestPath` | `--request` | Record a later explicit Owner grant locally; no server or send |
 | `submit` | `-RequestPath` | `--request` | Prepare one lifecycle or clarification action |
 | `compact` | `-RequestPath` | `--request` | Prepare lane maintenance when safe |

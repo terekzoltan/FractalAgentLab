@@ -17,7 +17,7 @@ import type { ManualContinuationRequest } from "./manual-continuation.js";
 import type { OwnerStoppedRequest } from "./owner-resolution.js";
 import type { OwnerFilingRequest } from "./owner-filing.js";
 import type { LateResultRequest } from "./late-result.js";
-import { PLACEMENT, applyPlacement, type PlacementApply } from "./epic-placement.js";
+import { PLACEMENT } from "./epic-placement.js";
 import { waitingForOwner } from "./owner-attention.js";
 
 const here = fileURLToPath(import.meta.url);
@@ -109,13 +109,14 @@ export async function runCli(argv: string[]): Promise<unknown> {
 async function runCliAction(argv: string[], diagnostics?: PreparationDiagnostics): Promise<unknown> {
   const [action, ...rest] = argv;
   if (!action || action === "help" || action === "--help") return {
-    interface: "fal-router/v2", actions: ["open-work", "apply-epic-placement", "amend-work", "adopt-manual-continuation", "resolve-owner-stopped", "check-owner-filing", "resolve-owner-filing", "check-late-result", "attach-late-result", "submit", "compact", "restore", "inspect", "read-result", "read-source", "refresh-state", "wait", "reconcile", "interpret", "observe-session", "record-pause", "import-legacy"],
+    interface: "fal-router/v2", actions: ["open-work", "amend-work", "adopt-manual-continuation", "resolve-owner-stopped", "check-owner-filing", "resolve-owner-filing", "check-late-result", "attach-late-result", "submit", "compact", "restore", "inspect", "read-result", "read-source", "refresh-state", "wait", "reconcile", "interpret", "observe-session", "record-pause", "import-legacy"],
     configuration: "Private router-config.json; credentials are process environment only.",
   };
-  if (!["open-work", "apply-epic-placement", "amend-work", "adopt-manual-continuation", "resolve-owner-stopped", "check-owner-filing", "resolve-owner-filing", "check-late-result", "attach-late-result", "submit", "compact", "restore", "inspect", "read-result", "read-source", "refresh-state", "wait", "reconcile", "interpret", "observe-session", "record-pause", "import-legacy", "execute-operation"].includes(action)) throw new RouterError("ACTION_UNSUPPORTED");
+  if (action === "apply-epic-placement") throw new RouterError("EPIC_PLACEMENT_DISABLED");
+  if (!["open-work", "amend-work", "adopt-manual-continuation", "resolve-owner-stopped", "check-owner-filing", "resolve-owner-filing", "check-late-result", "attach-late-result", "submit", "compact", "restore", "inspect", "read-result", "read-source", "refresh-state", "wait", "reconcile", "interpret", "observe-session", "record-pause", "import-legacy", "execute-operation"].includes(action)) throw new RouterError("ACTION_UNSUPPORTED");
   const values = options(rest);
   const actionOptions: Record<string, string[]> = {
-    "apply-epic-placement": ["--request"], "open-work": ["--request"], "amend-work": ["--request"], submit: ["--request"], compact: ["--request"], restore: ["--request"],
+    "open-work": ["--request"], "amend-work": ["--request"], submit: ["--request"], compact: ["--request"], restore: ["--request"],
     inspect: ["--operation-id", "--work-id"], "read-result": ["--operation-id"], wait: ["--operation-id", "--wait-ms"],
     reconcile: ["--operation-id"], interpret: ["--request"], "observe-session": ["--work-id", "--role"],
     "record-pause": ["--request"], "import-legacy": ["--request"], "execute-operation": ["--operation-id", "--idle-wait-ms"],
@@ -150,7 +151,6 @@ async function runCliAction(argv: string[], diagnostics?: PreparationDiagnostics
   };
   const mutationView = (operation: Operation) => operationMutationView(operation, store, project);
   try {
-    if (action === "apply-epic-placement") return await applyPlacement(store, configurationPath, readRequest<PlacementApply>());
     if (action === "check-late-result" || action === "attach-late-result") {
       const result = await engine().attachLate(readRequest<LateResultRequest>(), action === "attach-late-result");
       return { ...operationView(result.operation, store), verifiedOnly: result.verifiedOnly,
